@@ -7,7 +7,6 @@ namespace Workflow\V2\Interceptors;
 use Closure;
 use InvalidArgumentException;
 use Throwable;
-use Workflow\Serializers\PayloadProtectionException;
 use Workflow\V2\Contracts\HistoryProjectionRole;
 use Workflow\V2\Enums\TaskStatus;
 use Workflow\V2\Models\WorkflowHistoryEvent;
@@ -300,13 +299,13 @@ final class WorkerInterceptors
     }
 
     /**
-     * Release the owned workflow task after retryable worker failure.
+     * Release the owned workflow task after retryable worker failure: a failed
+     * interceptor, a retryable payload refusal, or a transaction failure
+     * ({@see \Workflow\V2\Support\TransactionFailure}) that outlasted its retries.
      * The failed attempt's transaction already rolled back.
      */
-    public static function releaseFailedTask(
-        string $taskId,
-        WorkflowTaskInterceptorFailed|PayloadProtectionException $failure
-    ): ?WorkflowTask {
+    public static function releaseFailedTask(string $taskId, Throwable $failure): ?WorkflowTask
+    {
         return SqliteTransaction::forTask($taskId, static function () use ($taskId, $failure): ?WorkflowTask {
             /** @var WorkflowTask|null $task */
             $task = ConfiguredV2Models::query('task_model', WorkflowTask::class)

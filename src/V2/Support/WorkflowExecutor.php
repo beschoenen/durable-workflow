@@ -5702,6 +5702,12 @@ final class WorkflowExecutor
         string $sourceId,
         ?int $failedStepSequence = null,
     ): void {
+        if (TransactionFailure::endedOpenTransaction($throwable, $run->getConnection())) {
+            // A deadlock or lost connection is the database's failure, not the workflow's.
+            // Writing the failure now would land outside the rolled-back task transaction.
+            throw $throwable;
+        }
+
         if ($throwable instanceof WorkflowCancellationRequestedException
             && is_string($run->cancellation_request_command_id)) {
             $this->finishCooperativeCancellation($run, $task, 'Cooperative cancellation completed.');

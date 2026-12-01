@@ -39,6 +39,7 @@ use Workflow\V2\Support\TaskRepairPolicy;
 use Workflow\V2\Support\TaskScopeMemo;
 use Workflow\V2\Support\TaskTraceTimings;
 use Workflow\V2\Support\TraceCarrier;
+use Workflow\V2\Support\TransactionFailure;
 use Workflow\V2\Support\WorkerCompatibilityFleet;
 use Workflow\V2\Support\WorkflowContinuationCache;
 use Workflow\V2\Support\WorkflowExecutor;
@@ -257,7 +258,13 @@ final class RunWorkflowTask implements ShouldQueue
         } catch (Throwable $throwable) {
             $continuation?->disable('transaction_failure');
             if ($throwable instanceof PayloadProtectionException && $throwable->isRetryable()) {
-                $this->releaseProtectionRefusal($throwable);
+                $this->releaseRetryableFailure($throwable);
+                return null;
+            }
+            if (TransactionFailure::endsTransaction($throwable)) {
+                // The deadlock or lost connection outlasted the transaction's own retries.
+                // A failed task is never repaired, so it would leave the run waiting for good.
+                $this->releaseRetryableFailure($throwable);
                 return null;
             }
             SqliteTransaction::forTask($this->taskId, function () use ($throwable): void {
@@ -295,9 +302,9 @@ final class RunWorkflowTask implements ShouldQueue
         return $deferred;
     }
 
-    private function releaseProtectionRefusal(PayloadProtectionException $refusal): void
+    private function releaseRetryableFailure(Throwable $failure): void
     {
-        $task = WorkerInterceptors::releaseFailedTask($this->taskId, $refusal);
+        $task = WorkerInterceptors::releaseFailedTask($this->taskId, $failure);
         if ($task instanceof WorkflowTask) {
             TaskDispatcher::dispatch($task);
         }
